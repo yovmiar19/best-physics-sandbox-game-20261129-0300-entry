@@ -10,7 +10,7 @@ import { stepPhysics, checkBreakage, isAtRest, launchNodes, DT } from './physics
 import { FX, spawnPopup } from './fx.js';
 import { HUD } from './hud.js';
 import { Input } from './input.js';
-import { SHOTS } from './shots.js';
+import { CAPTURE } from './shots.js';
 import { damageFromImpact, flameAfterHit, isDelivered, scoreStars, impactNewtons } from './goals.js';
 import { makeRng } from './rng.js';
 
@@ -61,10 +61,10 @@ class Game {
     this.selectLevel(0);
     this.showMenu();
 
-    if (SHOT && SHOTS[SHOT]) {
-      // Deterministic screenshot staging: hide the menu, stage, freeze.
+    if (SHOT && CAPTURE[SHOT]) {
+      // Deterministic screenshot capture: hide the menu, pose, freeze.
       this.hud.hideMenu();
-      SHOTS[SHOT](this);
+      CAPTURE[SHOT](this);
     } else {
       requestAnimationFrame((t) => this.loop(t));
     }
@@ -249,6 +249,9 @@ class Game {
   freeze(note) {
     this.frozen = true;
     this.mode = 'frozen';
+    // Frozen shots hold their staged frame: particles stop ageing and the
+    // splinter halves stop tumbling, so the screenshot is reproducible.
+    this.renderer.frozen = true;
     this.renderer.syncCage(this.sim, this.flame);
     document.getElementById('shot-note').textContent = note || '';
   }
@@ -284,7 +287,7 @@ class Game {
         this.finishFlight();
       }
     }
-    this.fx.update(dt);
+    if (!this.frozen) this.fx.update(dt); // frozen shots hold their staged effects
     if (this.sim && (this.mode === 'build' || this.mode === 'flight' || this.mode === 'frozen' || this.mode === 'result')) {
       this.renderer.syncCage(this.sim, this.flame);
     }

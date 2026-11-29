@@ -1,6 +1,7 @@
-// shots.js — deterministic ?shot= staging for the four screenshots.
-// Each shot builds a real cage, runs the real physics with a fixed seed, and
-// freezes at the hero moment. Same URL + same seed = same pixels every time.
+// shots.js — photo mode: the in-game capture helper for screenshots.
+// Each capture poses a real cage, runs the real physics with a fixed seed, and
+// freezes at the hero moment, so the same frame can be re-shot any time.
+// Same URL + same seed = same pixels every time.
 //   ?shot=cover&seed=1   — cage smashing a boulder, flame 62%, Rock Garden
 //   ?shot=build&seed=1   — workbench, half lattice, ghost strut, predicted arc
 //   ?shot=flight&seed=1  — Long Gorge mid-air, sail billowing, wind 3, 42 m
@@ -8,7 +9,11 @@
 import { Builder, gridPoint } from './builder.js';
 import { LEVELS } from './levels.js';
 import { launchNodes, stepPhysics, checkBreakage, DT } from './physics.js';
+import { spawnPopup } from './fx.js';
 import { makeRng } from './rng.js';
+
+// Mid-beam x, for sorting the front (boulder-side) struts first.
+function midX(b, sim) { return (sim.nodes[b.a].x + sim.nodes[b.b].x) / 2; }
 
 // Cube edges of the 7x7x7 lattice around the centre (indices 1..5), as [a, b] pairs.
 function cubeEdges() {
@@ -49,7 +54,7 @@ function flyUntil(game, targetX, maxSteps = 400) {
   return maxSteps;
 }
 
-export const SHOTS = {
+export const CAPTURE = {
   cover(game) {
     game.selectLevel(1); // Rock Garden
     const edges = cubeEdges();
@@ -62,20 +67,70 @@ export const SHOTS = {
     ]), kinds);
     game.builder.struts = game.builder.struts.slice(0, 18);
     game.refreshBuildView();
-    game.power = 4; game.angle = 45;
+    game.power = 3; game.angle = 42;
     game.launch();
     // Drift toward the boulder at (19, 3) so the hero hit lands on sandstone.
     for (const n of game.sim.nodes) n.pz -= 1.2 * DT;
-    flyUntil(game, 18.5, 220);
-    // The hero break: front struts snap on the boulder, chips + sparks fly.
+    // Fly the real sim up to the boulder face.
     const sim = game.sim;
-    const front = sim.beams.filter((b) => !b.broken && b.def && b.def.key !== 'rubber').slice(0, 3);
-    for (const b of front) { b.broken = true; game.onStrutBreak(b, sim, true); }
+    for (let i = 0; i < 400; i++) {
+      stepPhysics(sim, DT);
+      const snapped = checkBreakage(sim);
+      for (const s of snapped) game.onStrutBreak(s, sim);
+      if (sim.nodes[sim.lanternIdx].x >= 17) break;
+    }
+    // Settle the cage against the boulder face: shift it low onto the rock,
+    // kill its velocity, and let the real physics crumple it for a few steps,
+    // so the frozen frame shows the cage pressed into the stone, not floating.
+    const ln0 = sim.nodes[sim.lanternIdx];
+    const dx = 16.9 - ln0.x, dy = 2.4 - ln0.y, dz = 3.0 - ln0.z;
+    for (const n of sim.nodes) { n.x += dx; n.y += dy; n.z += dz; n.px = n.x; n.py = n.y; n.pz = n.z; }
+    for (let i = 0; i < 35; i++) {
+      stepPhysics(sim, DT);
+      const snapped = checkBreakage(sim);
+      for (const s of snapped) game.onStrutBreak(s, sim);
+    }
+    const ln = sim.nodes[sim.lanternIdx];
+    // The hero break: two pine struts snap into halves, one iron rod sparks.
+    const intact = sim.beams.filter((b) => !b.broken && b.id < 1000);
+    const hero = intact.filter((b) => b.def.key === 'pine').slice(0, 2)
+      .concat(intact.filter((b) => b.def.key === 'iron').slice(0, 1));
+    for (const b of hero) { b.broken = true; game.onStrutBreak(b, sim, true); }
+    // Strain tint on the struts still holding: red on the front three, orange behind.
+    const holding = sim.beams.filter((b) => !b.broken && b.id < 1000 && b.def.breakStrain !== Infinity);
+    holding.sort((a, b) => midX(b, sim) - midX(a, sim));
+    holding.slice(0, 3).forEach((b) => { b.strain = b.def.breakStrain * 0.95; });
+    holding.slice(3, 5).forEach((b) => { b.strain = b.def.breakStrain * 0.68; });
+    // Dust burst at the contact point + extra chips where the cage meets the rock.
+    game.fx.dustRing(ln.x, sim.ground(ln.x, ln.z), ln.z, 4);
+    game.fx.burstChips(ln.x + 0.6, ln.y - 0.4, ln.z, 12);
+    // Spread the splinter halves clear of the cage so they read as wreckage
+    // flying off it, not specks inside it.
+    const rng = makeRng(7);
+    for (const h of game.renderer.halfMeshes) {
+      h.mesh.position.x += (rng() - 0.5) * 3.2;
+      h.mesh.position.y += 0.3 + rng() * 1.2;
+      h.mesh.position.z += (rng() - 0.5) * 3.2;
+      h.mesh.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+    }
+    // Let the burst bloom for 0.3 s of sim time, then hold the frame.
+    for (let i = 0; i < 6; i++) game.fx.update(0.05);
     game.flame = 62;
     game.hud.setFlame(62);
     game.hud.setBudget(135);
-    game.renderer.camTarget.set(sim.nodes[sim.lanternIdx].x + 3, sim.nodes[sim.lanternIdx].y, sim.nodes[sim.lanternIdx].z);
-    game.renderer.camDist = 11; game.renderer.camAz = 0.75; game.renderer.camEl = 0.28;
+    // Tight chase camera: cage + boulder fill the frame, lantern glow + canyon behind.
+    game.renderer.camTarget.set(ln.x + 0.5, ln.y + 0.2, ln.z);
+    game.renderer.camDist = 7.5; game.renderer.camAz = -0.6; game.renderer.camEl = 0.28;
+    game.renderer.updateCamera(
+      { x: game.renderer.camTarget.x, y: game.renderer.camTarget.y, z: game.renderer.camTarget.z }, null);
+    // Damage popup above the cage, projected from the lantern (persistent in shot mode).
+    // The camera matrices are stale before the first render, so update them first.
+    game.renderer.camera.updateMatrixWorld();
+    const T = game.renderer.THREE;
+    const v = new T.Vector3(ln.x, ln.y + 1.4, ln.z).project(game.renderer.camera);
+    const px = (v.x * 0.5 + 0.5) * window.innerWidth;
+    const py = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    spawnPopup(document.getElementById('popups'), '−30 FLAME', px - 50, py - 60, true);
     game.freeze('LEVEL 2 · ROCK GARDEN — cage smashing the boulder');
   },
 
@@ -156,9 +211,10 @@ export const SHOTS = {
     game.hud.setFlame(64);
     game.hud.setBudget(135);
     game.showResultCard({ delivered: true, flame: 64, stars: 2, peakN: 412, lost: 9, total: 24, spent: 135 });
-    // Aim the camera above the ring so the crumpled cage projects below the card.
-    game.renderer.camTarget.set(LEVELS[0].distance, 4.5, 0);
-    game.renderer.camDist = 12; game.renderer.camAz = 0.9; game.renderer.camEl = 0.5;
+    // Aim the camera so the crumpled cage + gold ring sit below the card,
+    // not hidden behind it.
+    game.renderer.camTarget.set(LEVELS[0].distance + 1.5, 6.0, -1.5);
+    game.renderer.camDist = 13; game.renderer.camAz = 0.9; game.renderer.camEl = 0.45;
     game.freeze('Delivered — cage crumpled inside the gold ring');
   },
 };

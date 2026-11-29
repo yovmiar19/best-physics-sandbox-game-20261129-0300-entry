@@ -44,6 +44,7 @@ export class Renderer {
     this.lantern = null;
     this.flameMesh = null;
     this.lanternLight = null;
+    this.frozen = false; // shot mode: staged splinters hold their pose, no drift
     this._tmpV = new T.Vector3();
   }
 
@@ -141,8 +142,9 @@ export class Renderer {
         if (n) j.position.set(n.x, n.y, n.z);
       }
     }
-    // Broken pine halves: two short cylinders tumbling away from the break point.
-    for (const h of this.halfMeshes) {
+    // Broken pine halves: two long tumbling halves flung away from the break
+    // point. Frozen in shot mode so the staged pose holds for the screenshot.
+    if (!this.frozen) for (const h of this.halfMeshes) {
       h.mesh.position.x += h.vx * 0.016; h.mesh.position.y += h.vy * 0.016; h.mesh.position.z += h.vz * 0.016;
       h.vy -= 9.8 * 0.016;
       h.mesh.rotation.x += h.spin * 0.016;
@@ -169,16 +171,17 @@ export class Renderer {
     }
   }
 
-  // Spawn two tumbling halves where a pine strut snapped.
+  // Spawn two tumbling halves where a pine strut snapped — long, thick, and
+  // flung wide so they read as wreckage even at thumbnail size.
   splinter(x, y, z, vx, vy, vz) {
     const T = this.THREE;
     for (const s of [-1, 1]) {
-      const m = new T.Mesh(new T.CylinderGeometry(0.045, 0.045, 0.5, 6),
+      const m = new T.Mesh(new T.CylinderGeometry(0.07, 0.07, 1.0, 6),
         new T.MeshLambertMaterial({ color: 0xD9B27C }));
       m.position.set(x, y, z);
       m.castShadow = true;
       this.cageGroup.add(m);
-      this.halfMeshes.push({ mesh: m, vx: vx + s * 1.5, vy: vy + 1.5, vz: vz + s, spin: s * 4 });
+      this.halfMeshes.push({ mesh: m, vx: vx + s * 2.5, vy: vy + 2.5, vz: vz + s * 1.5, spin: s * 5 });
     }
   }
 
